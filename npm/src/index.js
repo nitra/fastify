@@ -7,11 +7,29 @@ const port = Number(env.PORT) || 8080
 
 export const log = getLogger()
 
+// HTTP_LOG керує access-логами Fastify ('incoming request' / 'request completed'):
+//   all    — як раніше, логуються всі запити (за замовчуванням)
+//   errors — access-логи лише для відповідей 4xx/5xx
+//   off    — access-логи вимкнені повністю
+// Помилки застосунку (log.error / log.warn) від цього не залежать.
+const httpLog = (env.HTTP_LOG || 'all').trim().toLowerCase()
+
 export const app = fastify({
   loggerInstance: getLogger(),
-  bodyLimit: Number(env.BODY_LIMIT_MB || 1) * 1024 * 1024
+  bodyLimit: Number(env.BODY_LIMIT_MB || 1) * 1024 * 1024,
+  disableRequestLogging: httpLog === 'errors' || httpLog === 'off'
   // http2: !!env.K_SERVICE // Запускаємо з http2 якщо в Cloud Run
 })
+
+// У режимі errors повертаємо рядок 'request completed' лише для невдалих відповідей
+if (httpLog === 'errors') {
+  app.addHook('onResponse', (req, reply, done) => {
+    if (reply.statusCode >= 400) {
+      req.log.warn({ req, res: reply, responseTime: reply.elapsedTime }, 'request completed')
+    }
+    done()
+  })
+}
 
 // За проксі (Cloudflare, nginx тощо) можуть приходити запити з невідомим/порожнім Content-Type → 415.
 // Дозволяємо будь-який тип: тіло не парситься, req.body лишається undefined.
